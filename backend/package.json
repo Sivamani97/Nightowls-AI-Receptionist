@@ -1,0 +1,32 @@
+{
+  "name": "nightowls-backend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Nightowls AI Receptionist backend API (Phase 1)",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "dev": "nodemon src/server.js",
+    "start": "node src/server.js",
+    "test": "vitest run",
+    "bootstrap:admin": "node scripts/bootstrapAdmin.js",
+    "seed:dev": "node scripts/seedDev.js"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "2.120.0",
+    "cors": "2.8.6",
+    "dotenv": "18.0.10",
+    "express": "5.3.0",
+    "express-rate-limit": "8.7.5",
+    "helmet": "8.3.0",
+    "pino": "10.4.0",
+    "pino-http": "11.0.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "nodemon": "3.1.14",
+    "pino-pretty": "13.2.0",
+    "supertest": "7.3.2",
+    "vitest": "5.1.2"
+  }
+}
