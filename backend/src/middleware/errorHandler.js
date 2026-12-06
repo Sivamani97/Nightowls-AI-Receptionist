@@ -41,6 +41,20 @@ export function errorHandler(err, req, res, _next) {
     });
   }
 
+  if (err?.name === "MulterError") {
+    const message =
+      err.code === "LIMIT_FILE_SIZE"
+        ? "Uploaded file exceeds the maximum allowed size."
+        : err.message || "File upload failed.";
+    log.warn({ code: err.code }, message);
+    return res.status(400).json({
+      error: {
+        code: "UPLOAD_ERROR",
+        message,
+      },
+    });
+  }
+
   if (err?.type === "entity.parse.failed" || (err instanceof SyntaxError && err.status === 400)) {
     log.warn("Malformed JSON request body");
     return res.status(400).json({

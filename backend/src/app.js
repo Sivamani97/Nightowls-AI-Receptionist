@@ -27,6 +27,8 @@ import {
   businessHoursRouter,
   holidaysRouter,
 } from "./modules/businessHours/businessHours.routes.js";
+import knowledgeImportRoutes from "./modules/knowledgeImport/knowledgeImport.routes.js";
+import voiceDemoRoutes from "./modules/voiceDemo/voiceDemo.routes.js";
 
 export function createApp() {
   const app = express();
@@ -75,9 +77,11 @@ export function createApp() {
   app.use("/api/businesses/:businessId/agents", businessAgentsRouter);
   app.use("/api/businesses/:businessId/services", businessServicesRouter);
   app.use("/api/businesses/:businessId/faqs", businessFaqsRouter);
+  app.use("/api/businesses/:businessId/import", knowledgeImportRoutes);
   app.use("/api/businesses/:businessId", businessHoursRouter);
 
   app.use("/api/agents", agentsRouter);
+  app.use("/api/agents/:agentId/demo", voiceDemoRoutes);
   app.use("/api/agents/:agentId", configurationRoutes);
   app.use("/api/services", servicesRouter);
   app.use("/api/faqs", faqsRouter);

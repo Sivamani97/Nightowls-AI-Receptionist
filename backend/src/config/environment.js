@@ -41,6 +41,7 @@ const envSchema = z.object({
         .min(1, "FRONTEND_ORIGIN must contain at least one valid origin")
     ),
   TRUST_PROXY: z.string().trim().optional(),
+  SARVAM_API_KEY: z.string().trim().optional().default(""),
 });
 
 function parseTrustProxy(rawValue, nodeEnv) {
@@ -81,4 +82,5 @@ export const env = Object.freeze({
   adminEmails: Object.freeze(data.ADMIN_EMAILS),
   frontendOrigins: Object.freeze(data.FRONTEND_ORIGIN),
   trustProxy,
+  sarvamApiKey: data.SARVAM_API_KEY,
 });
