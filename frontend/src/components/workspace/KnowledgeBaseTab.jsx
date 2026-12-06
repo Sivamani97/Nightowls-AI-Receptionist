@@ -20,6 +20,7 @@ import { EmptyState } from "../ui/EmptyState";
 import { ErrorMessage } from "../ui/ErrorMessage";
 import { Input } from "../ui/Input";
 import { Modal } from "../ui/Modal";
+import { KnowledgeImportPanel } from "./KnowledgeImportPanel";
 
 function buildDefaultHours(rows) {
   const byDay = new Map((rows || []).map((r) => [r.day_of_week, r]));
@@ -42,7 +43,11 @@ function buildDefaultHours(rows) {
   });
 }
 
-export function KnowledgeBaseTab({ businessId }) {
+export function KnowledgeBaseTab({
+  businessId,
+  onBusinessUpdated,
+  onOpenPhoneDemo,
+}) {
   const [services, setServices] = useState([]);
   const [faqs, setFaqs] = useState([]);
   const [hours, setHours] = useState(() => buildDefaultHours([]));
@@ -456,6 +461,17 @@ export function KnowledgeBaseTab({ businessId }) {
 
   return (
     <div className="space-y-6">
+      <KnowledgeImportPanel
+        businessId={businessId}
+        onImported={(data) => {
+          loadAll();
+          if (data?.business && onBusinessUpdated) {
+            onBusinessUpdated(data.business);
+          }
+        }}
+        onOpenPhoneDemo={onOpenPhoneDemo}
+      />
+
       {/* 1. Services */}
       <Card
         title="Services & pricing"

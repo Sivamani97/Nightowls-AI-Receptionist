@@ -18,12 +18,14 @@ import { BusinessProfileTab } from "../components/workspace/BusinessProfileTab";
 import { AiReceptionistTab } from "../components/workspace/AiReceptionistTab";
 import { KnowledgeBaseTab } from "../components/workspace/KnowledgeBaseTab";
 import { BusinessActivityTab } from "../components/workspace/BusinessActivityTab";
+import { PhoneCallDemoTab } from "../components/workspace/PhoneCallDemoTab";
 
 const TABS = [
   { id: "overview", label: "Overview", enabled: true },
   { id: "profile", label: "Business Profile", enabled: true },
   { id: "agent", label: "AI Receptionist", enabled: true },
   { id: "knowledge", label: "Knowledge Base", enabled: true },
+  { id: "demo", label: "Phone Call Demo", enabled: true },
   { id: "activity", label: "Activity", enabled: true },
   { id: "phone_numbers", label: "Phone Numbers", enabled: false },
   { id: "transfer", label: "Transfer Settings", enabled: false },
@@ -311,7 +313,17 @@ export function ClientWorkspacePage() {
       )}
       {activeTab === "agent" && <AiReceptionistTab business={business} />}
       {activeTab === "knowledge" && (
-        <KnowledgeBaseTab businessId={business.id} />
+        <KnowledgeBaseTab
+          businessId={business.id}
+          onBusinessUpdated={(updated) => setBusiness(updated)}
+          onOpenPhoneDemo={() => setActiveTab("demo")}
+        />
+      )}
+      {activeTab === "demo" && (
+        <PhoneCallDemoTab
+          business={business}
+          onNavigateTab={(tabId) => setActiveTab(tabId)}
+        />
       )}
       {activeTab === "activity" && (
         <BusinessActivityTab businessId={business.id} />

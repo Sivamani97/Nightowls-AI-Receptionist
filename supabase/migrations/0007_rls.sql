@@ -31,6 +31,13 @@ GRANT EXECUTE ON FUNCTION public.is_admin() TO authenticated, service_role;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon;
 
+-- Grant explicit schema and table privileges to service_role (backend) and authenticated (RLS-guarded).
+GRANT USAGE ON SCHEMA public TO authenticated, service_role;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO service_role;
+
 -- Enable RLS on every application table.
 ALTER TABLE public.admin_users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.businesses ENABLE ROW LEVEL SECURITY;
@@ -91,6 +98,7 @@ DECLARE
   ];
 BEGIN
   FOREACH tbl IN ARRAY full_access_tables LOOP
+    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.%I TO authenticated;', tbl);
     EXECUTE format('DROP POLICY IF EXISTS admin_all ON public.%I;', tbl);
     EXECUTE format(
       'CREATE POLICY admin_all ON public.%I FOR ALL TO authenticated USING ((SELECT public.is_admin())) WITH CHECK ((SELECT public.is_admin()));',
@@ -101,6 +109,7 @@ END;
 $$;
 
 -- Businesses: SELECT, INSERT, UPDATE for admins (archived, never hard-deleted).
+GRANT SELECT, INSERT, UPDATE ON public.businesses TO authenticated;
 DROP POLICY IF EXISTS admin_select ON public.businesses;
 CREATE POLICY admin_select ON public.businesses
   FOR SELECT TO authenticated
@@ -118,6 +127,7 @@ CREATE POLICY admin_update ON public.businesses
   WITH CHECK ((SELECT public.is_admin()));
 
 -- Audit logs: append-only (SELECT and INSERT only; no UPDATE or DELETE policy).
+GRANT SELECT, INSERT ON public.audit_logs TO authenticated;
 DROP POLICY IF EXISTS admin_select ON public.audit_logs;
 CREATE POLICY admin_select ON public.audit_logs
   FOR SELECT TO authenticated

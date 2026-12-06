@@ -40,7 +40,7 @@ function buildDefaultConfig(business, agentName) {
       preferredLanguage:
         (business.preferred_languages && business.preferred_languages[0]) ||
         "ta-en",
-      voice: "meera",
+      voice: "priya",
       speakingStyle: "Warm, polite, and concise",
       timezone: business.timezone || "Asia/Kolkata",
     },

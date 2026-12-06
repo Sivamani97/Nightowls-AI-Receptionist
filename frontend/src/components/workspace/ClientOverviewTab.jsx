@@ -115,7 +115,14 @@ export function ClientOverviewTab({ business, onNavigateTab }) {
             size="sm"
             onClick={() => onNavigateTab("knowledge")}
           >
-            Manage Knowledge Base
+            Import / Manage Knowledge
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => onNavigateTab("demo")}
+          >
+            Launch Phone Call Demo
           </Button>
         </div>
       </Card>
