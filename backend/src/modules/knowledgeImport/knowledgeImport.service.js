@@ -11,6 +11,7 @@ import {
   normalizeE164,
 } from "../../utils/validation.js";
 import { extractTextFromUploadedFile } from "./documentParser.js";
+import { invalidateBusinessDemoCache } from "../voiceDemo/voiceDemo.service.js";
 
 const MAX_EXTRACT_CHARS = 60000;
 
@@ -653,6 +654,8 @@ export async function applyBusinessKnowledge(businessId, payload, req) {
       configVersion,
     },
   });
+
+  invalidateBusinessDemoCache(businessId);
 
   return {
     business: currentBusiness,

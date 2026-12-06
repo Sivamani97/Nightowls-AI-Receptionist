@@ -7,6 +7,7 @@ export const agentDemoParamsSchema = z.object({
 
 export const ALLOWED_DEMO_LANG_CODES = [
   "unknown",
+  "ta-en",
   "ta-IN",
   "en-IN",
   "hi-IN",
@@ -17,7 +18,7 @@ export const ALLOWED_DEMO_LANG_CODES = [
 
 export const startDemoBodySchema = z.object({
   languageCode: z.enum(ALLOWED_DEMO_LANG_CODES).optional(),
-  speaker: z.string().trim().max(40).optional(),
+  speaker: z.string().trim().max(60).optional(),
 });
 
 const historyItemSchema = z.object({
@@ -27,8 +28,8 @@ const historyItemSchema = z.object({
 
 export const turnDemoBodySchema = z.object({
   text: z.string().trim().max(2000).optional(),
-  languageCode: z.enum(ALLOWED_DEMO_LANG_CODES).optional().default("unknown"),
-  speaker: z.string().trim().max(40).optional(),
+  languageCode: z.enum(ALLOWED_DEMO_LANG_CODES).optional().default("ta-en"),
+  speaker: z.string().trim().max(60).optional(),
   history: z
     .preprocess((val) => {
       if (typeof val === "string") {

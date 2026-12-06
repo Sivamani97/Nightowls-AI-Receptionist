@@ -3,6 +3,7 @@ import { writeAuditLog } from "../../utils/audit.js";
 import { CORE_SAFETY_RULES } from "../../utils/compileAgentInstructions.js";
 import { HttpError } from "../../utils/httpError.js";
 import { assertAgentExists } from "../agents/agent.service.js";
+import { invalidateAgentDemoCache } from "../voiceDemo/voiceDemo.service.js";
 
 function normalizeRpcRow(data) {
   if (Array.isArray(data)) return data[0] || null;
@@ -74,6 +75,7 @@ export async function saveNewAgentConfigVersion(
     },
   });
 
+  invalidateAgentDemoCache(agentId);
   return saved;
 }
 
@@ -156,5 +158,6 @@ export async function restoreAgentConfigVersion(agentId, version, req) {
     },
   });
 
+  invalidateAgentDemoCache(agentId);
   return restored;
 }

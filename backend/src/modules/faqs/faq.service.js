@@ -5,6 +5,7 @@ import {
   assertBusinessExists,
   assertRowBelongsToBusiness,
 } from "../../utils/scope.js";
+import { invalidateBusinessDemoCache } from "../voiceDemo/voiceDemo.service.js";
 
 async function findFaqOrThrow(id, businessId = null) {
   const { data, error } = await supabase
@@ -66,6 +67,7 @@ export async function createBusinessFaq(businessId, payload, req) {
     after: data,
   });
 
+  invalidateBusinessDemoCache(businessId);
   return data;
 }
 
@@ -94,6 +96,7 @@ export async function updateFaq(id, payload, req, businessId = null) {
     after: data,
   });
 
+  invalidateBusinessDemoCache(data.business_id);
   return data;
 }
 
@@ -116,5 +119,6 @@ export async function deleteFaq(id, req, businessId = null) {
     after: null,
   });
 
+  invalidateBusinessDemoCache(existing.business_id);
   return { deleted: true, id: existing.id };
 }

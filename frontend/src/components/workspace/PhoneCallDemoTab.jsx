@@ -9,7 +9,7 @@ import {
   Volume2,
   X,
 } from "lucide-react";
-import { apiFetch } from "../../lib/api";
+import { apiFetch, apiStreamFetch } from "../../lib/api";
 import { DEMO_LANGUAGE_OPTIONS, VOICE_OPTIONS } from "../../lib/constants";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -29,8 +29,9 @@ export function PhoneCallDemoTab({ business, onNavigateTab }) {
   const [loadingAgent, setLoadingAgent] = useState(true);
   const [loadError, setLoadError] = useState(null);
 
-  const [languageCode, setLanguageCode] = useState("unknown");
-  const [speaker, setSpeaker] = useState("priya");
+  const [languageCode, setLanguageCode] = useState("ta-en");
+  const [speaker, setSpeaker] = useState("simran_en_customer");
+  const [autoSilence, setAutoSilence] = useState(true);
 
   const [callState, setCallState] = useState("idle"); // idle | connecting | active | listening | processing | speaking | ended
   const [callSeconds, setCallSeconds] = useState(0);
@@ -40,9 +41,15 @@ export function PhoneCallDemoTab({ business, onNavigateTab }) {
   const [callError, setCallError] = useState(null);
 
   const audioRef = useRef(null);
+  const audioQueueRef = useRef([]);
+  const isPlayingQueueRef = useRef(false);
+  const streamDoneRef = useRef(true);
+
   const mediaRecorderRef = useRef(null);
   const mediaStreamRef = useRef(null);
   const chunksRef = useRef([]);
+  const vadTimerRef = useRef(null);
+  const audioContextRef = useRef(null);
   const transcriptEndRef = useRef(null);
 
   const loadAgents = useCallback(async () => {
@@ -87,13 +94,28 @@ export function PhoneCallDemoTab({ business, onNavigateTab }) {
   }, [transcript]);
 
   const stopPlayback = useCallback(() => {
+    audioQueueRef.current = [];
+    isPlayingQueueRef.current = false;
+    streamDoneRef.current = true;
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current = null;
     }
   }, []);
 
+  const stopVadMonitor = useCallback(() => {
+    if (vadTimerRef.current) {
+      clearInterval(vadTimerRef.current);
+      vadTimerRef.current = null;
+    }
+    if (audioContextRef.current) {
+      audioContextRef.current.close().catch(() => {});
+      audioContextRef.current = null;
+    }
+  }, []);
+
   const cleanupMic = useCallback(() => {
+    stopVadMonitor();
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
       try {
         mediaRecorderRef.current.stop();
@@ -108,7 +130,7 @@ export function PhoneCallDemoTab({ business, onNavigateTab }) {
       }
       mediaStreamRef.current = null;
     }
-  }, []);
+  }, [stopVadMonitor]);
 
   useEffect(() => {
     return () => {
@@ -117,36 +139,51 @@ export function PhoneCallDemoTab({ business, onNavigateTab }) {
     };
   }, [stopPlayback, cleanupMic]);
 
-  function playBase64Audio(base64, mimeType = "audio/mpeg") {
-    stopPlayback();
-    if (!base64) {
-      setCallState("active");
+  const playNextInQueue = useCallback(() => {
+    if (isPlayingQueueRef.current) return;
+    const next = audioQueueRef.current.shift();
+    if (!next) {
+      if (streamDoneRef.current) {
+        setCallState((prev) =>
+          prev === "ended" || prev === "idle" || prev === "listening"
+            ? prev
+            : "active"
+        );
+      }
       return;
     }
 
-    const audio = new Audio(`data:${mimeType};base64,${base64}`);
-    audioRef.current = audio;
+    isPlayingQueueRef.current = true;
     setCallState("speaking");
 
-    audio.onended = () => {
+    const audio = new Audio(`data:${next.mimeType};base64,${next.base64}`);
+    audioRef.current = audio;
+
+    const finishItem = () => {
       if (audioRef.current === audio) {
         audioRef.current = null;
-        setCallState((prev) => (prev === "ended" || prev === "idle" ? prev : "active"));
       }
+      isPlayingQueueRef.current = false;
+      playNextInQueue();
     };
-    audio.onerror = () => {
-      if (audioRef.current === audio) {
-        audioRef.current = null;
-        setCallState((prev) => (prev === "ended" || prev === "idle" ? prev : "active"));
-      }
-    };
-    audio.play().catch(() => {
-      setCallState("active");
-    });
-  }
+
+    audio.onended = finishItem;
+    audio.onerror = finishItem;
+    audio.play().catch(finishItem);
+  }, []);
+
+  const enqueueAudio = useCallback(
+    (base64, mimeType = "audio/mpeg") => {
+      if (!base64) return;
+      audioQueueRef.current.push({ base64, mimeType });
+      playNextInQueue();
+    },
+    [playNextInQueue]
+  );
 
   async function handleStartCall() {
     if (!selectedAgentId) return;
+    stopPlayback();
     setCallError(null);
     setCallState("connecting");
     setCallSeconds(0);
@@ -167,7 +204,8 @@ export function PhoneCallDemoTab({ business, onNavigateTab }) {
           lang: data.preferredLanguage,
         },
       ]);
-      playBase64Audio(data.audioBase64, data.audioMimeType);
+      streamDoneRef.current = true;
+      enqueueAudio(data.audioBase64, data.audioMimeType);
     } catch (err) {
       setCallError(err.message || "Unable to start voice demo.");
       setCallState("idle");
@@ -183,57 +221,168 @@ export function PhoneCallDemoTab({ business, onNavigateTab }) {
   function buildHistoryPayload() {
     return transcript
       .filter((item) => item.text && (item.role === "user" || item.role === "assistant"))
-      .slice(-12)
+      .slice(-10)
       .map((item) => ({
         role: item.role,
         content: item.text,
       }));
   }
 
-  async function sendAudioTurn(audioBlob) {
+  async function streamTurnRequest(fetchOptions, skipCallerAppend = false) {
     if (!selectedAgentId) return;
+    stopPlayback();
+    streamDoneRef.current = false;
     setCallState("processing");
     setCallError(null);
 
+    const assistantMsgId = `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
     try {
-      const formData = new FormData();
-      const ext = audioBlob.type.includes("mp4") ? "m4a" : "webm";
-      formData.append("audio", audioBlob, `caller.${ext}`);
-      formData.append("languageCode", languageCode);
-      formData.append("speaker", speaker);
-      formData.append("history", JSON.stringify(buildHistoryPayload()));
+      const response = await apiStreamFetch(
+        `/api/agents/${selectedAgentId}/demo/turn-stream`,
+        fetchOptions
+      );
 
-      const res = await apiFetch(`/api/agents/${selectedAgentId}/demo/turn`, {
-        method: "POST",
-        body: formData,
-      });
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let lineBuffer = "";
 
-      const data = res.data;
-      setTranscript((prev) => [
-        ...prev,
-        ...(data.callerText
-          ? [
-              {
-                id: `u-${Date.now()}`,
-                role: "user",
-                text: data.callerText,
-                lang: data.detectedLanguage,
-              },
-            ]
-          : []),
-        {
-          id: `a-${Date.now() + 1}`,
-          role: "assistant",
-          text: data.replyText,
-          lang: data.replyLanguage,
-          timingsMs: data.timingsMs,
-        },
-      ]);
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        lineBuffer += decoder.decode(value, { stream: true });
 
-      playBase64Audio(data.audioBase64, data.audioMimeType);
+        let newlineIdx = lineBuffer.indexOf("\n");
+        while (newlineIdx !== -1) {
+          const line = lineBuffer.slice(0, newlineIdx).trim();
+          lineBuffer = lineBuffer.slice(newlineIdx + 1);
+          if (line) {
+            const event = JSON.parse(line);
+            if (event.type === "error") {
+              throw new Error(event.message || "Voice turn failed.");
+            }
+            if (event.type === "transcript" && !skipCallerAppend && event.callerText) {
+              setTranscript((prev) => [
+                ...prev,
+                {
+                  id: `u-${Date.now()}`,
+                  role: "user",
+                  text: event.callerText,
+                  lang: event.detectedLanguage,
+                },
+              ]);
+            }
+            if (event.type === "audio") {
+              setTranscript((prev) => {
+                const exists = prev.some((m) => m.id === assistantMsgId);
+                if (!exists) {
+                  return [
+                    ...prev,
+                    {
+                      id: assistantMsgId,
+                      role: "assistant",
+                      text: event.text,
+                    },
+                  ];
+                }
+                return prev.map((m) =>
+                  m.id === assistantMsgId
+                    ? { ...m, text: `${m.text} ${event.text}`.trim() }
+                    : m
+                );
+              });
+              enqueueAudio(event.audioBase64, event.audioMimeType);
+            }
+            if (event.type === "done") {
+              streamDoneRef.current = true;
+              setTranscript((prev) =>
+                prev.map((m) =>
+                  m.id === assistantMsgId
+                    ? {
+                        ...m,
+                        text: event.replyText || m.text,
+                        lang: event.replyLanguage,
+                        timingsMs: event.timingsMs,
+                      }
+                    : m
+                )
+              );
+              if (!isPlayingQueueRef.current && audioQueueRef.current.length === 0) {
+                setCallState("active");
+              }
+            }
+          }
+          newlineIdx = lineBuffer.indexOf("\n");
+        }
+      }
+
+      streamDoneRef.current = true;
     } catch (err) {
+      streamDoneRef.current = true;
       setCallError(err.message || "Failed to process voice turn.");
       setCallState("active");
+    }
+  }
+
+  async function sendAudioTurn(audioBlob) {
+    const formData = new FormData();
+    const ext = audioBlob.type.includes("mp4") ? "m4a" : "webm";
+    formData.append("audio", audioBlob, `caller.${ext}`);
+    formData.append("languageCode", languageCode);
+    formData.append("speaker", speaker);
+    formData.append("history", JSON.stringify(buildHistoryPayload()));
+
+    await streamTurnRequest({
+      method: "POST",
+      body: formData,
+    });
+  }
+
+  function startSilenceDetector(stream, recorder) {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const audioCtx = new AudioCtx();
+      audioContextRef.current = audioCtx;
+      const source = audioCtx.createMediaStreamSource(stream);
+      const analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 1024;
+      source.connect(analyser);
+
+      const dataArray = new Uint8Array(analyser.fftSize);
+      let hasSpoken = false;
+      let silenceMs = 0;
+      const startedAt = Date.now();
+
+      vadTimerRef.current = setInterval(() => {
+        if (recorder.state !== "recording") {
+          stopVadMonitor();
+          return;
+        }
+        analyser.getByteTimeDomainData(dataArray);
+        let sumSq = 0;
+        for (let i = 0; i < dataArray.length; i += 1) {
+          const centered = (dataArray[i] - 128) / 128;
+          sumSq += centered * centered;
+        }
+        const rms = Math.sqrt(sumSq / dataArray.length);
+
+        if (rms > 0.025) {
+          hasSpoken = true;
+          silenceMs = 0;
+        } else if (hasSpoken) {
+          silenceMs += 100;
+          if (silenceMs >= 1100) {
+            stopVadMonitor();
+            recorder.stop();
+          }
+        } else if (Date.now() - startedAt > 12000) {
+          stopVadMonitor();
+          recorder.stop();
+        }
+      }, 100);
+    } catch {
+      // Fallback safely to manual Stop button if Web Audio fails
     }
   }
 
@@ -242,12 +391,20 @@ export function PhoneCallDemoTab({ business, onNavigateTab }) {
     stopPlayback();
 
     if (!navigator.mediaDevices?.getUserMedia) {
-      setCallError("Microphone recording is not supported in this browser. Use text input below.");
+      setCallError(
+        "Microphone recording is not supported in this browser. Use text input below."
+      );
       return;
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
       mediaStreamRef.current = stream;
 
       const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
@@ -257,7 +414,7 @@ export function PhoneCallDemoTab({ business, onNavigateTab }) {
         : "";
 
       const recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType })
+        ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 32000 })
         : new MediaRecorder(stream);
 
       chunksRef.current = [];
@@ -268,6 +425,7 @@ export function PhoneCallDemoTab({ business, onNavigateTab }) {
       };
 
       recorder.onstop = () => {
+        stopVadMonitor();
         const blobType = recorder.mimeType || "audio/webm";
         const recordedBlob = new Blob(chunksRef.current, { type: blobType });
         chunksRef.current = [];
@@ -284,21 +442,28 @@ export function PhoneCallDemoTab({ business, onNavigateTab }) {
       mediaRecorderRef.current = recorder;
       recorder.start();
       setCallState("listening");
+
+      if (autoSilence) {
+        startSilenceDetector(stream, recorder);
+      }
     } catch (err) {
       setCallError(
-        err.message || "Microphone access denied. Allow mic permission or type below."
+        err.message ||
+          "Microphone access denied. Allow mic permission or type below."
       );
       setCallState("active");
     }
   }
 
   function handleStopAndSendMic() {
+    stopVadMonitor();
     if (mediaRecorderRef.current && mediaRecorderRef.current.state === "recording") {
       mediaRecorderRef.current.stop();
     }
   }
 
   function handleCancelMic() {
+    stopVadMonitor();
     const rec = mediaRecorderRef.current;
     mediaRecorderRef.current = null;
     if (rec && rec.state !== "inactive") {
@@ -320,17 +485,13 @@ export function PhoneCallDemoTab({ business, onNavigateTab }) {
     if (!message || !selectedAgentId) return;
 
     setTextInput("");
-    setCallError(null);
-    stopPlayback();
-    setCallState("processing");
-
     setTranscript((prev) => [
       ...prev,
       { id: `u-${Date.now()}`, role: "user", text: message, lang: languageCode },
     ]);
 
-    try {
-      const res = await apiFetch(`/api/agents/${selectedAgentId}/demo/turn`, {
+    await streamTurnRequest(
+      {
         method: "POST",
         body: JSON.stringify({
           text: message,
@@ -338,23 +499,9 @@ export function PhoneCallDemoTab({ business, onNavigateTab }) {
           speaker,
           history: buildHistoryPayload(),
         }),
-      });
-      const data = res.data;
-      setTranscript((prev) => [
-        ...prev,
-        {
-          id: `a-${Date.now() + 1}`,
-          role: "assistant",
-          text: data.replyText,
-          lang: data.replyLanguage,
-          timingsMs: data.timingsMs,
-        },
-      ]);
-      playBase64Audio(data.audioBase64, data.audioMimeType);
-    } catch (err) {
-      setCallError(err.message || "Failed to get AI receptionist reply.");
-      setCallState("active");
-    }
+      },
+      true
+    );
   }
 
   if (loadingAgent) {
@@ -407,7 +554,7 @@ export function PhoneCallDemoTab({ business, onNavigateTab }) {
     <div className="space-y-6">
       <Card
         title="Live Phone Call Demo (Sarvam Voice Pipeline)"
-        description="Speak via microphone (or type) to test how this business's AI receptionist answers live callers using its imported knowledge base."
+        description="Speak in Tamil, English, or Tanglish. Uses Bulbul v4 Flash + streaming sentence-by-sentence voice output for low latency."
       >
         <div className="space-y-4">
           {callError && <ErrorMessage message={callError} />}
@@ -433,7 +580,7 @@ export function PhoneCallDemoTab({ business, onNavigateTab }) {
 
             <div className="space-y-1.5">
               <label className="block text-xs font-medium text-ink-muted">
-                Receptionist Voice (Bulbul v3)
+                Receptionist Voice
               </label>
               <select
                 value={speaker}
@@ -481,6 +628,18 @@ export function PhoneCallDemoTab({ business, onNavigateTab }) {
             </div>
           </div>
 
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={autoSilence}
+                onChange={(e) => setAutoSilence(e.target.checked)}
+                className="h-4 w-4 rounded border-line bg-base text-brand focus:ring-brand"
+              />
+              <span>Auto-send when I pause speaking (hands-free)</span>
+            </label>
+          </div>
+
           {callMeta && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-base px-3.5 py-2 text-xs">
               <div className="flex items-center gap-2">
@@ -490,7 +649,9 @@ export function PhoneCallDemoTab({ business, onNavigateTab }) {
                 <span className="font-medium text-ink">
                   {callMeta.agentName}
                 </span>
-                <span className="text-ink-dim">· v{callMeta.configVersion}</span>
+                <span className="text-ink-dim">
+                  · v{callMeta.configVersion} · {callMeta.ttsModel}
+                </span>
               </div>
               <span className="text-ink-muted">
                 Loaded: {callMeta.knowledgeStats?.servicesCount || 0} services ·{" "}
@@ -500,7 +661,6 @@ export function PhoneCallDemoTab({ business, onNavigateTab }) {
             </div>
           )}
 
-          {/* Live Transcript */}
           <div className="h-72 overflow-y-auto rounded-xl border border-line bg-base p-4 space-y-3">
             {transcript.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center text-center text-xs text-ink-muted">
@@ -532,8 +692,9 @@ export function PhoneCallDemoTab({ business, onNavigateTab }) {
                     {item.lang && <span>· {item.lang}</span>}
                     {item.timingsMs && (
                       <span>
-                        · {item.timingsMs.total}ms (STT {item.timingsMs.stt}ms / LLM{" "}
-                        {item.timingsMs.llm}ms / TTS {item.timingsMs.tts}ms)
+                        · First audio {item.timingsMs.firstAudioMs ?? item.timingsMs.total}ms
+                        {" "}(STT {item.timingsMs.stt}ms / LLM {item.timingsMs.llm}ms / TTS{" "}
+                        {item.timingsMs.tts}ms)
                       </span>
                     )}
                   </div>
@@ -543,7 +704,6 @@ export function PhoneCallDemoTab({ business, onNavigateTab }) {
             <div ref={transcriptEndRef} />
           </div>
 
-          {/* Controls when call is live */}
           {isLive && (
             <div className="space-y-3 border-t border-line pt-3">
               <div className="flex flex-wrap items-center justify-center gap-3">
@@ -555,7 +715,11 @@ export function PhoneCallDemoTab({ business, onNavigateTab }) {
                       onClick={handleStopAndSendMic}
                     >
                       <Square className="h-4 w-4 fill-current" />
-                      <span>Stop & Send Voice</span>
+                      <span>
+                        {autoSilence
+                          ? "Listening… (or click to send now)"
+                          : "Stop & Send Voice"}
+                      </span>
                     </Button>
                     <Button
                       variant="secondary"
@@ -577,7 +741,7 @@ export function PhoneCallDemoTab({ business, onNavigateTab }) {
                     <Mic className="h-4 w-4" />
                     <span>
                       {callState === "processing"
-                        ? "Thinking & Speaking…"
+                        ? "Thinking & Streaming Voice…"
                         : callState === "speaking"
                         ? "Interrupt & Speak"
                         : "Speak into Mic"}

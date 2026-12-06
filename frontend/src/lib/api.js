@@ -1,6 +1,6 @@
 import { API_BASE_URL, envConfigError, supabase } from "./supabaseClient";
 
-export async function apiFetch(path, options = {}) {
+async function buildAuthorizedRequest(path, options = {}) {
   if (envConfigError || !supabase) {
     throw new Error(envConfigError || "Supabase client is not configured.");
   }
@@ -29,17 +29,13 @@ export async function apiFetch(path, options = {}) {
     headers,
   });
 
-  let payload = null;
-  const contentType = response.headers.get("content-type") || "";
-  if (contentType.includes("application/json")) {
+  if (response.status === 401) {
+    let payload = null;
     try {
       payload = await response.json();
     } catch {
       payload = null;
     }
-  }
-
-  if (response.status === 401) {
     await supabase.auth.signOut();
     if (window.location.pathname !== "/login") {
       window.location.replace("/login");
@@ -50,6 +46,22 @@ export async function apiFetch(path, options = {}) {
     err.status = 401;
     err.code = payload?.error?.code || "UNAUTHENTICATED";
     throw err;
+  }
+
+  return response;
+}
+
+export async function apiFetch(path, options = {}) {
+  const response = await buildAuthorizedRequest(path, options);
+
+  let payload = null;
+  const contentType = response.headers.get("content-type") || "";
+  if (contentType.includes("application/json")) {
+    try {
+      payload = await response.json();
+    } catch {
+      payload = null;
+    }
   }
 
   if (!response.ok) {
@@ -63,4 +75,26 @@ export async function apiFetch(path, options = {}) {
   }
 
   return payload;
+}
+
+export async function apiStreamFetch(path, options = {}) {
+  const response = await buildAuthorizedRequest(path, options);
+
+  if (!response.ok) {
+    let payload = null;
+    try {
+      payload = await response.json();
+    } catch {
+      payload = null;
+    }
+    const err = new Error(
+      payload?.error?.message || `Request failed with status ${response.status}.`
+    );
+    err.status = response.status;
+    err.code = payload?.error?.code || "API_ERROR";
+    err.details = payload?.error?.details || null;
+    throw err;
+  }
+
+  return response;
 }

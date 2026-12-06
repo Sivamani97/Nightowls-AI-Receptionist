@@ -237,5 +237,50 @@ describe("Document Import & Live Phone Call Demo", () => {
         model: "sarvam-105b-conversations",
       })
     );
+
+    // Streaming turn with Tanglish (Tamil script + English) selects ta-IN and bulbul:v4-flash
+    mockCtx.sarvam.sttTranscribe.mockResolvedValueOnce({
+      transcript: "Sofa delivery eppo kidaikum?",
+      language_code: "ta-IN",
+    });
+    mockCtx.sarvam.chatCompletions.mockResolvedValueOnce(
+      (async function* () {
+        yield { choices: [{ delta: { content: "வணக்கம்! Teak Sofa Set " } }] };
+        yield { choices: [{ delta: { content: "Chennai-க்கு delivery உண்டு. " } }] };
+        yield { choices: [{ delta: { content: "Visit book பண்ணலாமா?" } }] };
+      })()
+    );
+    mockCtx.sarvam.ttsConvert
+      .mockResolvedValueOnce({ audios: ["CHUNK1"] })
+      .mockResolvedValueOnce({ audios: ["CHUNK2"] });
+
+    const streamRes = await request(app)
+      .post(`/api/agents/${agentId}/demo/turn-stream`)
+      .set("Authorization", "Bearer admin-token")
+      .field("languageCode", "ta-en")
+      .field("speaker", "simran_en_customer")
+      .field("history", JSON.stringify([]))
+      .attach("audio", Buffer.from("fake-webm-audio", "utf8"), {
+        filename: "caller.webm",
+        contentType: "audio/webm",
+      });
+
+    expect(streamRes.status).toBe(200);
+    const events = streamRes.text
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(events.some((e) => e.type === "transcript" && e.callerText === "Sofa delivery eppo kidaikum?")).toBe(true);
+    const audioEvents = events.filter((e) => e.type === "audio");
+    expect(audioEvents.length).toBe(2);
+    expect(events.find((e) => e.type === "done")?.replyLanguage).toBe("ta-IN");
+    expect(mockCtx.sarvam.ttsConvert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        model: "bulbul:v4-flash",
+        speaker: "simran_en_customer",
+        language_code: "ta-IN",
+        speech_sample_rate: 16000,
+      })
+    );
   });
 });

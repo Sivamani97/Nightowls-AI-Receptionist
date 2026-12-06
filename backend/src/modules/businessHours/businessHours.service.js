@@ -5,6 +5,7 @@ import {
   assertBusinessExists,
   assertRowBelongsToBusiness,
 } from "../../utils/scope.js";
+import { invalidateBusinessDemoCache } from "../voiceDemo/voiceDemo.service.js";
 
 export async function getBusinessHours(businessId) {
   await assertBusinessExists(businessId);
@@ -54,6 +55,7 @@ export async function replaceBusinessHours(businessId, hoursInput, req) {
     after: data || [],
   });
 
+  invalidateBusinessDemoCache(businessId);
   return data || [];
 }
 
@@ -104,6 +106,7 @@ export async function createBusinessHoliday(businessId, payload, req) {
     after: data,
   });
 
+  invalidateBusinessDemoCache(businessId);
   return data;
 }
 
@@ -143,5 +146,6 @@ export async function deleteBusinessHoliday(id, req, businessId = null) {
     after: null,
   });
 
+  invalidateBusinessDemoCache(existing.business_id);
   return { deleted: true, id: existing.id };
 }
